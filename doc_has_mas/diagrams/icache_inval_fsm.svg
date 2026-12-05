@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="220" viewBox="0 0 1000 220" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="1000" height="220" fill="white"/>
+<ellipse cx="130.0" cy="98.0" rx="90.0" ry="28.0" fill="#d5e8d4" stroke="#82b366" stroke-width="1.3"/>
+<ellipse cx="350.0" cy="98.0" rx="90.0" ry="28.0" fill="#dae8fc" stroke="#6c8ebf" stroke-width="1.3"/>
+<ellipse cx="610.0" cy="98.0" rx="90.0" ry="28.0" fill="#dae8fc" stroke="#6c8ebf" stroke-width="1.3"/>
+<ellipse cx="870.0" cy="98.0" rx="90.0" ry="28.0" fill="#dae8fc" stroke="#6c8ebf" stroke-width="1.3"/>
+<polyline points="220,98 260,98" fill="none" stroke="#333333" stroke-width="1.2" marker-end="url(#a)"/>
+<polyline points="440,98 520,98" fill="none" stroke="#333333" stroke-width="1.2" marker-end="url(#a)"/>
+<rect x="451.8" y="91.0" width="56.4" height="14" fill="white" opacity="0.9"/>
+<text x="480.0" y="102.0" font-size="10" text-anchor="middle" fill="#222">key valid</text>
+<polyline points="700,98 780,98" fill="none" stroke="#333333" stroke-width="1.2" marker-end="url(#a)"/>
+<rect x="706.2" y="91.0" width="67.6" height="14" fill="white" opacity="0.9"/>
+<text x="740.0" y="102.0" font-size="10" text-anchor="middle" fill="#222">index = max</text>
+<polyline points="870,126 870,180 610,180 610,126" fill="none" stroke="#333333" stroke-width="1.2" marker-end="url(#a)"/>
+<rect x="669.8" y="173.0" width="140.39999999999998" height="14" fill="white" opacity="0.9"/>
+<text x="740" y="184.0" font-size="10" text-anchor="middle" fill="#222">icache_inval_i (FENCE.I)</text>
+<polyline points="130,70 130,30 610,30 610,70" fill="none" stroke="#333333" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<rect x="325.0" y="23.0" width="90.0" height="14" fill="white" opacity="0.9"/>
+<text x="370" y="34.0" font-size="10" text-anchor="middle" fill="#222">!ICacheScramble</text>
+<text x="130.0" y="101.5" font-size="10" text-anchor="middle" font-weight="bold" fill="#111">OUT_OF_RESET</text>
+<text x="350.0" y="101.5" font-size="10" text-anchor="middle" font-weight="bold" fill="#111">AWAIT_SCRAMBLE_KEY</text>
+<text x="610.0" y="101.5" font-size="10" text-anchor="middle" font-weight="bold" fill="#111">INVAL_CACHE</text>
+<text x="870.0" y="101.5" font-size="10" text-anchor="middle" font-weight="bold" fill="#111">INVAL_IDLE</text>
+</svg>
