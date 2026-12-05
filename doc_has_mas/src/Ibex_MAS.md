@@ -118,11 +118,35 @@ Pipeline 2 stage (IC0: lookup tag/data RAM, IC1: so sánh tag, chọn way). Có 
 | `INVAL_CACHE` | Ghi invalid lần lượt cho mọi index |
 | `INVAL_IDLE` | Cache hoạt động. Nhận `icache_inval_i` (FENCE.I) để invalidate lại |
 
-## 3.4 Dummy instruction (`ibex_dummy_instr`)
+## 3.4 Timing của ICache
+
+![Timing ICache: hit, rồi miss và refill](../diagrams/icache_wave.png){width=100%}
+
+Waveform minh họa trường hợp `icache_enable = 1`, bus không có wait state. Line dài 8 byte, nên A và A+8 thuộc hai line khác nhau (L0 và L1).
+
+| Chu kỳ | Diễn biến |
+|---|---|
+| C0 | `branch_i = 1`. Lookup địa chỉ A ở IC0. Vì có branch, cache phát request speculative ra bus ngay (`fill_spec_req`) |
+| C1 | IC1: hit L0. Request speculative bị hủy vì chưa được grant. `valid_o = 1`, `rdata_o` lấy từ data RAM. IC0 lookup line kế tiếp (A+8) |
+| C2 | IC1: miss L1. Fill buffer phát `instr_req_o` cho A+8 (`fill_ext_req`). Word thứ hai của L0 (A+4) được cấp từ fill buffer |
+| C3 | Request beat 2 (A+C) được grant. Response của A+8 về và được chuyển thẳng ra `rdata_o` |
+| C4 | Response của A+C về và được chuyển ra IF |
+| C5 | Fill buffer đã đủ line, ghi vào tag RAM và data RAM (`fill_ram_req`) |
+
+Quy tắc chính (theo `rtl/ibex_icache.sv` và `doc/03_reference/icache.rst`):
+
+- Mọi lookup đều được cấp một fill buffer ở IC0.
+- Request ra bus bắt đầu từ word cần dùng và kéo dài tới cuối line (`fill_ext_beat` = offset + bộ đếm).
+- Lỗi ECC ở IC1 hủy hit, dẫn tới refetch từ bus.
+- Request speculative chỉ được phát khi có branch hoặc khi cache bị tắt.
+
+Số chu kỳ chờ thực tế phụ thuộc vào latency của memory.
+
+## 3.5 Dummy instruction (`ibex_dummy_instr`)
 
 Khi `SecureIbex = 1`, khối này chèn lệnh ALU giả (ADD/MUL/DIV/AND) ở các thời điểm ngẫu nhiên, dựa trên LFSR với seed `RndCnstLfsrSeed`. Lệnh giả ghi vào thanh ghi x0 ẩn (bị suppress) nên không ảnh hưởng trạng thái kiến trúc. Tần suất được điều khiển qua `cpuctrlsts.dummy_instr_mask`.
 
-## 3.5 Bảng port
+## 3.6 Bảng port
 
 {{PORTS:ibex_if_stage.sv:ibex_if_stage}}
 
@@ -247,7 +271,42 @@ Bộ chia dùng thuật toán long division, 1 bit mỗi chu kỳ. Các trườn
 | `CTX_WAIT_GNT2` | Capability: chờ grant word 1 |
 | `CTX_WAIT_RESP` | Capability: chờ response cuối |
 
-## 7.3 Bảng port
+## 7.3 Timing của LSU
+
+Các waveform dưới đây minh họa trường hợp `WritebackStage = 0`. `data_req_o` được tạo combinational ngay trong chu kỳ lệnh ở ID (state `IDLE`). Response luôn đến theo đúng thứ tự request.
+
+**a) Load aligned, có 1 wait state ở grant**
+
+![Timing LSU: load aligned](../diagrams/lsu_wave_aligned.png){width=90%}
+
+- C0: request chưa được grant, FSM chuyển sang `WAIT_GNT`.
+- C1: có grant, FSM quay về `IDLE`.
+- C2: `data_rvalid_i` báo dữ liệu đã về. Dữ liệu được ghi vào RF, và ID nhận lệnh mới.
+- Khi bus không có wait state, một lệnh load chiếm 2 chu kỳ.
+
+**b) Load misaligned (LW tại 0x1002)**
+
+![Timing LSU: load misaligned](../diagrams/lsu_wave_misaligned.png){width=90%}
+
+- Truy cập được tách thành 2 transaction. Phần 1: `0x1000`, `be = 1100`. Phần 2: `0x1004`, `be = 0011`.
+- Phần 2 được phát trong `WAIT_RVALID_MIS`, trước khi phần 1 có response. `addr_incr_req_o` yêu cầu ID/EX cộng địa chỉ thêm 4.
+- Phần 2 được grant khi chưa có `rvalid` của phần 1, nên FSM chuyển sang `WAIT_RVALID_MIS_GNTS_DONE`.
+- Dữ liệu phần 1 được giữ trong `rdata_q`. Kết quả cuối được ghép từ `rdata_q` và D1.
+- Nếu có lỗi bus hoặc PMP ở bất kỳ phần nào, cả lệnh báo exception. `mtval` chứa địa chỉ của phần bị lỗi.
+
+**c) Load capability (CHERIoT, CLC tại 0x2000)**
+
+![Timing LSU: capability load](../diagrams/lsu_wave_cap.png){width=90%}
+
+- Điều kiện: `cheriot_enable_i = IbexMuBiOn`, `lsu_is_cap_i = 1`.
+- Hai word được phát liên tiếp. Đường đi của FSM: `IDLE` → `CTX_WAIT_GNT2` → `CTX_WAIT_RESP`.
+- Word thấp (address) được lưu ở `cap_lsw_data_q` và `cap_lsw_tag_q`. Khi word cao (metadata) về, capability được ghép lại và ghi vào RF.
+- Nếu `ibex_cheriot_ex` báo lỗi bounds hoặc permission (`cpu_req_erred`), `data_req_o` không được assert. LSU trả error ngay trong `IDLE`.
+- Khi có TRVK trên đường data, response của word metadata có thể bị trễ thêm do tra cứu revocation bitmap. Tag trả về có thể bị xóa.
+
+Lưu ý: waveform minh họa trình tự của state và handshake theo RTL. Thời điểm chính xác của `rvalid` phụ thuộc vào slave.
+
+## 7.4 Bảng port
 
 {{PORTS:ibex_load_store_unit.sv:ibex_load_store_unit}}
 

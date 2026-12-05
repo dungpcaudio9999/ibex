@@ -295,10 +295,141 @@ def obi_wave():
     return d
 
 
+def waveform(name, ncyc, rows, note, label_w=190, cw=105):
+    """Generic timing diagram. rows: ("bit", name, {high cycles}) or
+    ("bus", name, [(start, end, label)]). Clock row is added automatically."""
+    x0 = label_w + 20
+    W = x0 + ncyc * cw + 20
+    H = 70 + (len(rows) + 1) * 34
+    d = Diagram(name, W, H)
+    y = 50
+    d.text("lclk", 5, y - 2, label_w, 24, "clk_i", font=11, bold=True, align="right")
+    pts = []
+    for k in range(ncyc):
+        x = x0 + k * cw
+        pts += [(x, y + 20), (x, y), (x + cw / 2, y), (x + cw / 2, y + 20)]
+    pts.append((x0 + ncyc * cw, y + 20))
+    d.line(pts, arrow=False, width=1)
+    for k in range(ncyc):
+        d.text(f"c{k}", x0 + k * cw, 22, cw, 18, f"C{k}", font=10, bold=True)
+        d.line([(x0 + k * cw, 40), (x0 + k * cw, H - 10)], arrow=False, dashed=True,
+               color="#cccccc", width=0.8)
+    for i, row in enumerate(rows):
+        y = 50 + (i + 1) * 34
+        kind, sname, val = row
+        d.text(f"l{i}", 5, y - 2, label_w, 24, sname, font=10, bold=True, align="right")
+        if kind == "bit":
+            yh, yl = y, y + 20
+            p, cur = [(x0, yl)], yl
+            for k in range(ncyc):
+                v = yh if k in val else yl
+                xx = x0 + k * cw
+                if v != cur:
+                    p += [(xx, cur), (xx, v)]
+                    cur = v
+            p.append((x0 + ncyc * cw, cur))
+            d.line(p, arrow=False, width=1.5, color="#1f4e9a")
+        else:
+            yt, yb, ym = y, y + 20, y + 10
+            last = 0
+            for a, b, lab in val:
+                if a > last:
+                    d.line([(x0 + last * cw, ym), (x0 + a * cw, ym)], arrow=False,
+                           color="#999999")
+                xa, xb = x0 + a * cw, x0 + b * cw
+                d.line([(xa, ym), (xa + 5, yt), (xb - 5, yt), (xb, ym), (xb - 5, yb),
+                        (xa + 5, yb), (xa, ym)], arrow=False, color="#1f4e9a")
+                d.text(f"b{i}_{a}", xa, yt, xb - xa, 20, lab, font=9)
+                last = b
+            if last < ncyc:
+                d.line([(x0 + last * cw, ym), (x0 + ncyc * cw, ym)], arrow=False,
+                       color="#999999")
+    del note  # explanation lives in the MAS text
+    return d
+
+
+def lsu_wave_aligned():
+    return waveform("LSU aligned load", 4, [
+        ("bus", "lệnh tại ID", [(0, 3, "LW x5, 0(x6)")]),
+        ("bus", "ls_fsm_cs", [(0, 1, "IDLE"), (1, 2, "WAIT_GNT"), (2, 4, "IDLE")]),
+        ("bit", "data_req_o", {0, 1}),
+        ("bit", "data_gnt_i", {1}),
+        ("bus", "data_addr_o", [(0, 2, "A")]),
+        ("bus", "data_be_o", [(0, 2, "1111")]),
+        ("bit", "data_we_o", set()),
+        ("bit", "data_rvalid_i", {2}),
+        ("bus", "data_rdata_i", [(2, 3, "D")]),
+        ("bit", "lsu_resp_valid", {2}),
+        ("bit", "rf_we (WB)", {2}),
+        ("bit", "stall ID", {0, 1}),
+    ], "WritebackStage = 0. C0: request chưa được grant → WAIT_GNT. C1: grant. C2: rvalid, "
+       "dữ liệu được ghi vào RF và ID nhận lệnh mới. Không có wait state: lệnh chiếm 2 chu kỳ.")
+
+
+def lsu_wave_misaligned():
+    return waveform("LSU misaligned load", 5, [
+        ("bus", "lệnh tại ID", [(0, 4, "LW x5, 2(x6)  (A = 0x1002)")]),
+        ("bus", "ls_fsm_cs", [(0, 1, "IDLE"), (1, 2, "WAIT_RVALID_MIS"),
+                              (2, 3, "..._GNTS_DONE"), (3, 5, "IDLE")]),
+        ("bit", "data_req_o", {0, 1}),
+        ("bit", "data_gnt_i", {0, 1}),
+        ("bus", "data_addr_o", [(0, 1, "0x1000"), (1, 2, "0x1004")]),
+        ("bus", "data_be_o", [(0, 1, "1100"), (1, 2, "0011")]),
+        ("bit", "addr_incr_req_o", {1, 2}),
+        ("bit", "data_rvalid_i", {2, 3}),
+        ("bus", "data_rdata_i", [(2, 3, "D0"), (3, 4, "D1")]),
+        ("bus", "rdata_q", [(3, 5, "D0[31:16]")]),
+        ("bit", "rf_we (WB)", {3}),
+        ("bus", "rf_wdata", [(3, 4, "{D1[15:0], D0[31:16]}")]),
+    ], "Truy cập vắt qua ranh giới word được tách thành 2 transaction. Phần 2 được phát trong "
+       "WAIT_RVALID_MIS, trước khi phần 1 có response (pipelined). Kết quả được ghép từ rdata_q "
+       "và D1.")
+
+
+def lsu_wave_cap():
+    return waveform("LSU capability load (CHERIoT)", 5, [
+        ("bus", "lệnh tại ID", [(0, 4, "CLC c5, 0(c6)  (A = 0x2000)")]),
+        ("bus", "ls_fsm_cs", [(0, 1, "IDLE"), (1, 2, "CTX_WAIT_GNT2"),
+                              (2, 3, "CTX_WAIT_RESP"), (3, 5, "IDLE")]),
+        ("bit", "data_req_o", {0, 1}),
+        ("bit", "data_gnt_i", {0, 1}),
+        ("bus", "data_addr_o", [(0, 1, "0x2000"), (1, 2, "0x2004")]),
+        ("bit", "data_rvalid_i", {2, 3}),
+        ("bus", "data_rdata_i", [(2, 3, "addr word"), (3, 4, "meta word")]),
+        ("bus", "data_tag_i", [(2, 3, "tag"), (3, 4, "tag")]),
+        ("bus", "cap_lsw_data_q", [(3, 5, "addr word")]),
+        ("bit", "rf_we (WB)", {3}),
+        ("bus", "rf_wcap", [(3, 4, "cap{tag, meta, addr}")]),
+    ], "cheriot_enable_i = On, địa chỉ 8-byte aligned. Hai word luôn được phát liên tiếp. Khi có "
+       "TRVK, response của word metadata có thể bị trễ thêm do tra cứu revocation bitmap, và tag "
+       "có thể bị xóa.")
+
+
+def icache_wave():
+    return waveform("ICache hit và miss", 7, [
+        ("bit", "branch_i", {0}),
+        ("bus", "lookup IC0", [(0, 1, "A (line L0)"), (1, 2, "A+8 (L1)")]),
+        ("bus", "kết quả IC1", [(1, 2, "HIT L0"), (2, 3, "MISS L1")]),
+        ("bit", "instr_req_o", {0, 2, 3}),
+        ("bus", "instr_addr_o", [(0, 1, "A (spec)"), (2, 3, "A+8"), (3, 4, "A+C")]),
+        ("bit", "instr_gnt_i", {2, 3}),
+        ("bit", "instr_rvalid_i", {3, 4}),
+        ("bus", "instr_rdata_i", [(3, 4, "I(A+8)"), (4, 5, "I(A+C)")]),
+        ("bit", "valid_o (→ IF)", {1, 2, 3, 4}),
+        ("bus", "rdata_o", [(1, 2, "RAM: I(A)"), (2, 3, "FB: I(A+4)"),
+                            (3, 4, "bus: I(A+8)"), (4, 5, "bus: I(A+C)")]),
+        ("bit", "fill RAM write", {5}),
+    ], "Minh họa với icache_enable = 1, bus không có wait state. Khi có branch, request "
+       "speculative được phát ngay ở IC0; hit ở IC1 hủy request này (không được grant). Miss ở IC1 "
+       "phát request từ word cần dùng tới cuối line (2 beat), dữ liệu được trả thẳng từ bus cho IF "
+       "rồi ghi vào RAM khi fill buffer đã đủ line.", cw=115)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for fn in (top_level, core_pipeline, controller_fsm, lsu_fsm, multdiv_fsm,
-               icache_inval_fsm, obi_wave):
+               icache_inval_fsm, obi_wave, lsu_wave_aligned,
+               lsu_wave_misaligned, lsu_wave_cap, icache_wave):
         d = fn()
         (OUT / f"{fn.__name__}.drawio").write_text(d.to_drawio(), encoding="utf-8")
         (OUT / f"{fn.__name__}.svg").write_text(d.to_svg(), encoding="utf-8")
