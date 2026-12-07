@@ -1,144 +1,123 @@
 #!/usr/bin/env python3
-"""Minimal diagram model that emits both an editable draw.io file and an SVG preview.
+"""Small builder for monochrome hardware block diagrams in draw.io format.
 
-Each diagram is a list of nodes (rectangles, ellipses, text) and edges (polylines with
-optional arrow heads). Coordinates are in draw.io pixels, so the .drawio file and the SVG
-have the same geometry.
+Conventions (kept deliberately plain, black on white):
+  block  - combinational logic / sub-module: white box, black border
+  reg    - flip-flop / register stage: light-grey box
+  mem    - RAM / storage array: white box, double-weight border
+  mux    - multiplexer: trapezoid
+  frame  - module boundary: no fill, thin border, title at top-left
+  opt    - optional (parameter-dependent) logic: dashed border
+  ellipse- FSM state
+Edges are polylines with explicit way-points (no auto-routing), so the PNG rendered by the
+draw.io viewer engine matches the authored geometry exactly.
 """
 from xml.sax.saxutils import escape
 
-PALETTE = {
-    "top":   ("#dae8fc", "#6c8ebf"),
-    "core":  ("#d5e8d4", "#82b366"),
-    "mem":   ("#fff2cc", "#d6b656"),
-    "sec":   ("#f8cecc", "#b85450"),
-    "ctrl":  ("#e1d5e7", "#9673a6"),
-    "ext":   ("#f5f5f5", "#666666"),
-    "frame": ("none",    "#333333"),
-    "state": ("#dae8fc", "#6c8ebf"),
-    "init":  ("#d5e8d4", "#82b366"),
+BASE = "html=1;whiteSpace=wrap;fontFamily=Helvetica;fontColor=#000000;"
+KIND = {
+    "block":  "rounded=0;fillColor=#FFFFFF;strokeColor=#000000;",
+    "reg":    "rounded=0;fillColor=#E6E6E6;strokeColor=#000000;",
+    "mem":    "rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;",
+    "frame":  "rounded=0;fillColor=none;strokeColor=#000000;align=left;spacingLeft=6;",
+    "group":  "rounded=0;fillColor=#F7F7F7;strokeColor=#808080;align=left;spacingLeft=6;",
+    "note":   "rounded=0;fillColor=#FFFFFF;strokeColor=#808080;align=left;spacingLeft=6;",
+    "state":  "ellipse;fillColor=#FFFFFF;strokeColor=#000000;",
+    "init":   "ellipse;fillColor=#E6E6E6;strokeColor=#000000;strokeWidth=2;",
+    "mux":    "shape=trapezoid;perimeter=trapezoidPerimeter;fixedSize=1;size=12;"
+              "direction=south;fillColor=#FFFFFF;strokeColor=#000000;",
+    "muxv":   "shape=trapezoid;perimeter=trapezoidPerimeter;fixedSize=1;size=12;"
+              "direction=east;fillColor=#FFFFFF;strokeColor=#000000;",
+    "circle": "ellipse;fillColor=#FFFFFF;strokeColor=#000000;",
+    "text":   "text;strokeColor=none;fillColor=none;",
 }
+# Backwards-compatible aliases used by older diagram definitions.
+ALIAS = {"top": "block", "core": "block", "ctrl": "block", "sec": "block", "ext": "note"}
 
 
 class Diagram:
     def __init__(self, name, width, height):
         self.name, self.w, self.h = name, width, height
-        self.nodes, self.edges = [], []
+        self.cells, self.n = [], 0
 
-    def box(self, nid, x, y, w, h, label, kind="core", shape="rect", font=12, bold=False,
-            dashed=False, valign="middle"):
-        self.nodes.append(dict(id=nid, x=x, y=y, w=w, h=h, label=label, kind=kind, shape=shape,
-                               font=font, bold=bold, dashed=dashed, valign=valign))
+    def _id(self, prefix):
+        self.n += 1
+        return f"{prefix}{self.n}"
+
+    def box(self, nid, x, y, w, h, label, kind="block", shape=None, font=11, bold=False,
+            dashed=False, valign="middle", align=None):
+        kind = ALIAS.get(kind, kind)
+        if shape == "ellipse" and kind not in ("state", "init"):
+            kind = "state"
+        style = BASE + KIND[kind] + f"fontSize={font};verticalAlign={valign};"
+        if bold:
+            style += "fontStyle=1;"
+        if dashed:
+            style += "dashed=1;"
+        if align:
+            style += f"align={align};"
+        val = escape(label).replace("\n", "<br>")
+        self.cells.append(
+            f'<mxCell id="{escape(nid)}" value="{escape(val)}" style="{style}" vertex="1" '
+            f'parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/>'
+            f'</mxCell>')
         return nid
 
-    def text(self, nid, x, y, w, h, label, font=11, bold=False, align="center"):
-        self.nodes.append(dict(id=nid, x=x, y=y, w=w, h=h, label=label, kind=None, shape="text",
-                               font=font, bold=bold, dashed=False, valign="middle", align=align))
+    def frame(self, nid, x, y, w, h, title, font=12, kind="frame"):
+        return self.box(nid, x, y, w, h, title, kind, font=font, bold=True, valign="top")
 
-    def line(self, pts, label="", arrow=True, dashed=False, color="#333333", width=1.2,
-             both=False, label_at=None):
-        self.edges.append(dict(pts=pts, label=label, arrow=arrow, dashed=dashed, color=color,
-                               width=width, both=both, label_at=label_at))
+    def text(self, nid, x, y, w, h, label, font=10, bold=False, align="center", italic=False):
+        style = (BASE + KIND["text"] + f"fontSize={font};align={align};verticalAlign=middle;"
+                 "labelBackgroundColor=#FFFFFF;")
+        fs = (1 if bold else 0) | (2 if italic else 0)
+        if fs:
+            style += f"fontStyle={fs};"
+        val = escape(label).replace("\n", "<br>")
+        self.cells.append(
+            f'<mxCell id="{escape(nid or self._id("t"))}" value="{escape(val)}" style="{style}" '
+            f'vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" '
+            f'as="geometry"/></mxCell>')
 
-    # ------------------------------------------------------------------ draw.io
+    def line(self, pts, label="", arrow=True, dashed=False, color="#000000", width=1,
+             both=False, label_at=None, bus=None):
+        """Polyline through pts. bus='32' draws a width tick label near the start."""
+        eid = self._id("e")
+        style = (f"endArrow={'block' if arrow else 'none'};endFill=1;endSize=5;"
+                 f"startArrow={'block' if both else 'none'};startFill=1;startSize=5;"
+                 f"html=1;rounded=0;edgeStyle=none;strokeColor={color};strokeWidth={width};"
+                 f"fontSize=9;fontFamily=Helvetica;labelBackgroundColor=#FFFFFF;jumpStyle=arc;jumpSize=8;")
+        if dashed:
+            style += "dashed=1;"
+        (sx, sy), (tx, ty) = pts[0], pts[-1]
+        mid = "".join(f'<mxPoint x="{x}" y="{y}"/>' for x, y in pts[1:-1])
+        edge_label = "" if label_at else label
+        self.cells.append(
+            f'<mxCell id="{eid}" value="{escape(escape(edge_label))}" style="{style}" edge="1" '
+            f'parent="1"><mxGeometry relative="1" as="geometry">'
+            f'<mxPoint x="{sx}" y="{sy}" as="sourcePoint"/>'
+            f'<mxPoint x="{tx}" y="{ty}" as="targetPoint"/>'
+            f'<Array as="points">{mid}</Array></mxGeometry></mxCell>')
+        if label and label_at:
+            lx, ly = label_at
+            w = max(len(s) for s in label.split("\n")) * 6 + 8
+            h = 13 * len(label.split("\n")) + 2
+            self.text(None, lx - w / 2, ly - h / 2, w, h, label, font=9)
+        if bus:
+            x1, y1 = pts[0]
+            x2, y2 = pts[1]
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            if y1 == y2:
+                self.line([(mx - 4, my + 5), (mx + 4, my - 5)], arrow=False)
+                self.text(None, mx - 15, my - 16, 30, 11, str(bus), font=8)
+            else:
+                self.line([(mx - 5, my - 4), (mx + 5, my + 4)], arrow=False)
+                self.text(None, mx + 4, my - 6, 30, 11, str(bus), font=8, align="left")
+
     def to_drawio(self):
-        cells = ['<mxCell id="0"/>', '<mxCell id="1" parent="0"/>']
-        for n in self.nodes:
-            if n["shape"] == "text":
-                style = (f"text;html=1;align={n.get('align', 'center')};verticalAlign=middle;"
-                         f"whiteSpace=wrap;fontSize={n['font']};"
-                         + ("fontStyle=1;" if n["bold"] else ""))
-            else:
-                fill, stroke = PALETTE[n["kind"]]
-                shp = "ellipse;" if n["shape"] == "ellipse" else "rounded=1;arcSize=8;"
-                style = (f"{shp}whiteSpace=wrap;html=1;fillColor={fill};strokeColor={stroke};"
-                         f"fontSize={n['font']};verticalAlign={n['valign']};"
-                         + ("fontStyle=1;" if n["bold"] else "")
-                         + ("dashed=1;" if n["dashed"] else ""))
-            val = escape(n["label"]).replace("\n", "&lt;br&gt;")
-            cells.append(
-                f'<mxCell id="{n["id"]}" value="{val}" style="{style}" vertex="1" parent="1">'
-                f'<mxGeometry x="{n["x"]}" y="{n["y"]}" width="{n["w"]}" height="{n["h"]}" '
-                f'as="geometry"/></mxCell>')
-        for i, e in enumerate(self.edges):
-            (sx, sy), (tx, ty) = e["pts"][0], e["pts"][-1]
-            style = (f"endArrow={'block' if e['arrow'] else 'none'};endFill=1;"
-                     f"startArrow={'block' if e['both'] else 'none'};startFill=1;html=1;"
-                     f"strokeColor={e['color']};strokeWidth={e['width']};fontSize=10;"
-                     + ("dashed=1;" if e["dashed"] else "") + "rounded=0;")
-            pts = "".join(f'<mxPoint x="{x}" y="{y}"/>' for x, y in e["pts"][1:-1])
-            val = escape(e["label"]).replace("\n", "&lt;br&gt;")
-            cells.append(
-                f'<mxCell id="e{i}" value="{val}" style="{style}" edge="1" parent="1">'
-                f'<mxGeometry relative="1" as="geometry">'
-                f'<mxPoint x="{sx}" y="{sy}" as="sourcePoint"/>'
-                f'<mxPoint x="{tx}" y="{ty}" as="targetPoint"/>'
-                f'<Array as="points">{pts}</Array></mxGeometry></mxCell>')
-        return ('<mxfile host="generator"><diagram name="{0}" id="{0}">'
-                '<mxGraphModel dx="0" dy="0" grid="1" gridSize="10" page="1" pageWidth="{1}" '
-                'pageHeight="{2}"><root>{3}</root></mxGraphModel></diagram></mxfile>\n'
-                ).format(escape(self.name), self.w, self.h, "".join(cells))
-
-    # ------------------------------------------------------------------ SVG
-    def to_svg(self):
-        o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" '
-             f'viewBox="0 0 {self.w} {self.h}" font-family="Helvetica, Arial, sans-serif">',
-             '<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '
-             'markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" '
-             'fill="#333"/></marker></defs>',
-             f'<rect width="{self.w}" height="{self.h}" fill="white"/>']
-        frames = [n for n in self.nodes if n["kind"] == "frame"]
-        others = [n for n in self.nodes if n["kind"] != "frame"]
-        for n in frames + others:
-            if n["shape"] != "text":
-                fill, stroke = PALETTE[n["kind"]]
-                dash = ' stroke-dasharray="6 4"' if n["dashed"] else ""
-                if n["shape"] == "ellipse":
-                    o.append(f'<ellipse cx="{n["x"] + n["w"] / 2}" cy="{n["y"] + n["h"] / 2}" '
-                             f'rx="{n["w"] / 2}" ry="{n["h"] / 2}" fill="{fill}" '
-                             f'stroke="{stroke}" stroke-width="1.3"{dash}/>')
-                else:
-                    o.append(f'<rect x="{n["x"]}" y="{n["y"]}" width="{n["w"]}" '
-                             f'height="{n["h"]}" rx="5" fill="{fill}" stroke="{stroke}" '
-                             f'stroke-width="1.3"{dash}/>')
-        for e in self.edges:
-            d = " ".join(f"{x},{y}" for x, y in e["pts"])
-            dash = ' stroke-dasharray="5 4"' if e["dashed"] else ""
-            mk = ' marker-end="url(#a)"' if e["arrow"] else ""
-            mk += ' marker-start="url(#a)"' if e["both"] else ""
-            o.append(f'<polyline points="{d}" fill="none" stroke="{e["color"]}" '
-                     f'stroke-width="{e["width"]}"{dash}{mk}/>')
-            if e["label"]:
-                if e["label_at"]:
-                    lx, ly = e["label_at"]
-                else:
-                    i = (len(e["pts"]) - 1) // 2
-                    (x1, y1), (x2, y2) = e["pts"][i], e["pts"][i + 1]
-                    lx, ly = (x1 + x2) / 2, (y1 + y2) / 2
-                lines = e["label"].split("\n")
-                bw = max(len(s) for s in lines) * 5.6 + 6
-                bh = 12 * len(lines) + 2
-                o.append(f'<rect x="{lx - bw / 2}" y="{ly - bh / 2}" width="{bw}" '
-                         f'height="{bh}" fill="white" opacity="0.9"/>')
-                for k, s in enumerate(lines):
-                    yy = ly - bh / 2 + 11 + 12 * k
-                    o.append(f'<text x="{lx}" y="{yy}" font-size="10" text-anchor="middle" '
-                             f'fill="#222">{escape(s)}</text>')
-        for n in frames + others:
-            lines = n["label"].split("\n")
-            fs, lh = n["font"], n["font"] * 1.25
-            align = n.get("align", "center")
-            anchor = {"center": "middle", "left": "start", "right": "end"}[align]
-            tx = {"middle": n["x"] + n["w"] / 2, "start": n["x"] + 4,
-                  "end": n["x"] + n["w"] - 4}[anchor]
-            if n["valign"] == "top":
-                y0 = n["y"] + fs + 4
-            else:
-                y0 = n["y"] + n["h"] / 2 - lh * (len(lines) - 1) / 2 + fs * 0.35
-            for k, s in enumerate(lines):
-                b = ' font-weight="bold"' if (n["bold"] or (k == 0 and len(lines) > 1
-                                                             and n["shape"] != "text")) else ""
-                o.append(f'<text x="{tx}" y="{y0 + k * lh}" font-size="{fs}" '
-                         f'text-anchor="{anchor}"{b} fill="#111">{escape(s)}</text>')
-        o.append("</svg>")
-        return "\n".join(o)
+        body = '<mxCell id="0"/><mxCell id="1" parent="0"/>' + "".join(self.cells)
+        return ('<mxfile host="ibex-mas-generator"><diagram name="{0}" id="{1}">'
+                '<mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" page="1" '
+                'pageWidth="{2}" pageHeight="{3}" background="#FFFFFF"><root>{4}</root>'
+                '</mxGraphModel></diagram></mxfile>\n'
+                ).format(escape(self.name), escape(self.name.replace(" ", "_")), self.w,
+                         self.h, body)

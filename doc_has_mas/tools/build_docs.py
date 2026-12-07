@@ -95,9 +95,14 @@ def postprocess(path: Path):
 
 
 def build(name: str):
-    src = ROOT / "src" / f"{name}.md"
+    chapters = ROOT / "src" / name.split("_")[-1].lower()
+    if chapters.is_dir():
+        text = "\n\n".join(p.read_text(encoding="utf-8")
+                             for p in sorted(chapters.glob("*.md")))
+    else:
+        text = (ROOT / "src" / f"{name}.md").read_text(encoding="utf-8")
     tmp = ROOT / "src" / f".{name}.expanded.md"
-    tmp.write_text(expand(src.read_text(encoding="utf-8")), encoding="utf-8")
+    tmp.write_text(expand(text), encoding="utf-8")
     out = ROOT / f"{name}.docx"
     subprocess.run(["pandoc", str(tmp), "-o", str(out), "--toc", "--toc-depth=2", "-M", "toc-title=Mục lục",
                     f"--resource-path={ROOT / 'src'}", "-f", "markdown"], check=True)
